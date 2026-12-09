@@ -12,6 +12,14 @@ enum FormatCheck {
 
     nonisolated static func runIfRequested() {
         let args = CommandLine.arguments
+        // Focused input-conversion regression; uses the same frames and export path as the editor.
+        if let i = args.firstIndex(of: "--log-conversion-check"), args.count > i + 2 {
+            let out = URL(fileURLWithPath: args[i + 1])
+            let files = args[(i + 2)...].map { URL(fileURLWithPath: $0) }
+            Task { @MainActor in exit(await logConversionCheck(out, files: files) ? 0 : 1) }
+            RunLoop.main.run()
+            exit(1)
+        }
         guard let i = args.firstIndex(of: "--format-check"), args.count > i + 2 else { return }
         let out = URL(fileURLWithPath: args[i + 1])
         let files = args[(i + 2)...].map { URL(fileURLWithPath: $0) }
@@ -57,6 +65,111 @@ enum FormatCheck {
 
     private static func log(_ s: String) {
         FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
+    }
+
+    private static func logConversionCheck(_ out: URL, files: [URL]) async -> Bool {
+        await BaseVideo.load()
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var good = true
+        func check(_ label: String, _ pass: Bool) {
+            log("LOG CONVERSION \(pass ? "OK" : "FAIL") \(label)")
+            good = good && pass
+        }
+        func difference(_ a: [(Int, Int, Int)]?, _ b: [(Int, Int, Int)]?) -> Int {
+            guard let a, let b, !a.isEmpty, a.count == b.count else { return 999 }
+            return zip(a, b).map { max(abs($0.0 - $1.0), abs($0.1 - $1.1), abs($0.2 - $1.2)) }.max() ?? 999
+        }
+        let lut = out.appendingPathComponent("invert.cube")
+        var rows = ["LUT_3D_SIZE 2"]
+        for b in 0...1 { for g in 0...1 { for r in 0...1 { rows.append("\(1 - r) \(1 - g) \(1 - b)") } } }
+        do { try rows.joined(separator: "\n").write(to: lut, atomically: true, encoding: .utf8) }
+        catch { check("write test LUT: \(error)", false) }
+        do {
+            let old = try JSONDecoder().decode(ColorGrade.self, from: Data("{}".utf8))
+            var raw = old; raw.convertLog = false
+            let restored = try JSONDecoder().decode(ColorGrade.self, from: JSONEncoder().encode(raw))
+            check("old projects default on; off survives save", old.convertLog && !restored.convertLog && !raw.isNeutral)
+            check("input switch alone adds no grade cube", GradeBaker.cube(for: raw) == nil)
+        } catch { check("grade persistence: \(error)", false) }
+
+        for file in files {
+            let media = MediaStore()
+            guard let asset = await media.importFile(file), let rt = media.runtimes[asset.id], let track = rt.videoTrack else {
+                check("\(file.lastPathComponent) import", false); continue
+            }
+            let detected = rt.sourceColor
+            // Apple Log 2 uses the same reader and bypass, with a different gamut-conversion cube.
+            for color in detected == .appleLog ? [detected, .appleLog2] : [detected] {
+                rt.sourceColor = color
+                let name = "\(file.lastPathComponent) \(color)"
+                var p = Project()
+                p.width = asset.width; p.height = asset.height; p.fps = EditorModel.standardFPS(asset.fps)
+                p.assets = [asset]
+                p.clips = [Clip(trackID: p.videoTracks[0].id, kind: .video, assetID: asset.id, start: 0, duration: min(asset.duration, 1))]
+                let on = frame(p, media: media, at: 0.4)
+                p.clips[0].grade = ColorGrade(convertLog: false)
+                let off = frame(p, media: media, at: 0.4)
+                if !color.isLog {
+                    check("\(name) SDR/HDR unchanged", difference(on, off) <= 1)
+                    continue
+                }
+                // Independent raw decoder: no requested transfer/gamut conversion and no compositor LUT.
+                guard let reader = try? AVAssetReader(asset: rt.asset) else { check("\(name) raw reader", false); continue }
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                ])
+                reader.add(output)
+                reader.timeRange = CMTimeRange(start: CMTime(seconds: 0.4, preferredTimescale: 600), duration: CMTime(seconds: 0.1, preferredTimescale: 600))
+                guard reader.startReading(), let s = output.copyNextSampleBuffer(), let b = CMSampleBufferGetImageBuffer(s) else {
+                    check("\(name) raw decode", false); continue
+                }
+                let image = CIImage(cvPixelBuffer: b).oriented(rt.orientation)
+                let raw = TimelineCompositor.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!).flatMap(sample)
+                reader.cancelReading()
+                check("\(name) off matches raw pixels", difference(off, raw) <= 4)
+                check("\(name) on differs from Log", on != nil && difference(on, off) > 10)
+                p.clips[0].grade?.convertLog = true
+                check("\(name) on restored", difference(on, frame(p, media: media, at: 0.4)) <= 1)
+                p.clips[0].grade?.convertLog = false
+                var pair = p
+                pair.clips[0].grade = nil
+                var second = p.clips[0]; second.id = UUID(); second.start = pair.clips[0].end
+                pair.clips.append(second)
+                check("\(name) adjacent clips independent", difference(on, frame(pair, media: media, at: 0.4)) <= 1
+                      && difference(raw, frame(pair, media: media, at: second.start + 0.4)) <= 4)
+                p.clips[0].grade?.look = lut.path
+                let inverted = TimelineCompositor.context.createCGImage(image.applyingFilter("CIColorInvert"), from: image.extent,
+                                      format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!).flatMap(sample)
+                check("\(name) custom LUT receives raw Log", difference(inverted, frame(p, media: media, at: 0.4)) <= 4)
+                p.clips[0].grade?.look = nil
+                var reversed = p; reversed.clips[0].reversed = true
+                // Fixed patch fixtures also exercise the backwards reader without motion at the sample points.
+                if file.lastPathComponent.hasPrefix("applelog_") {
+                    check("\(name) reversed off", difference(raw, frame(reversed, media: media, at: 0.4)) <= 4)
+                }
+                // The trim/library frame grabber must use the same bypass; the library default stays converted.
+                let gen = rt.makeGenerator(maximumSize: CGSize(width: asset.width, height: asset.height), convertLog: false)
+                let thumb: CGImage? = await withCheckedContinuation { cont in
+                    gen.generateCGImageAsynchronously(for: CMTime(seconds: 0.4, preferredTimescale: 600)) { cg, _, _ in cont.resume(returning: cg) }
+                }
+                // Compare pixel values without a display transform, and appearance with the viewer's Rec.709 tag.
+                let rawThumb = thumb?.copy(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!).flatMap(sample)
+                let shownRaw = TimelineCompositor.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: MediaStore.rec709).flatMap(sample)
+                check("\(name) unconverted preview", difference(raw, rawThumb) <= 4 && difference(shownRaw, thumb.flatMap(sample)) <= 4)
+                let url = out.appendingPathComponent("\(file.deletingPathExtension().lastPathComponent)-\(color)-raw.mp4")
+                let exporter = Exporter()
+                var settings = ExportSettings(); settings.includeAudio = false
+                exporter.start(project: p, media: media, settings: settings, url: url)
+                while exporter.state == .running { try? await Task.sleep(nanoseconds: 50_000_000) }
+                if case .done = exporter.state, let exported = await media.importFile(url) {
+                    p.assets = [exported]
+                    p.clips = [Clip(trackID: p.videoTracks[0].id, kind: .video, assetID: exported.id, start: 0, duration: min(exported.duration, 1))]
+                    check("\(name) exported raw", difference(raw, frame(p, media: media, at: 0.4)) <= 8)
+                } else { check("\(name) export", false) }
+            }
+            rt.sourceColor = detected
+        }
+        return good
     }
 
     @discardableResult

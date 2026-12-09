@@ -1004,7 +1004,7 @@ final class TimelineCanvas: NSView {
             model.sourcePreview.label(asset, at: shown, note: left ? "In" : "Out")
         } else {
             lastTrimPreview = nil
-            model.sourcePreview.show(asset, at: shown, media: model.media, note: left ? "In" : "Out")
+            model.sourcePreview.show(asset, at: shown, media: model.media, note: left ? "In" : "Out", convertLog: c.grade?.convertLog != false)
         }
     }
 
@@ -2173,7 +2173,7 @@ final class TimelineCanvas: NSView {
     /// viewer and export use.
     private func graded(_ img: CGImage, _ clip: Clip) -> CGImage {
         let hs = clip.hueSaturation.flatMap { $0.on ? $0 : nil }, lv = clip.levels.flatMap { $0.on ? $0 : nil }
-        let log = clip.assetID.flatMap { model.media.runtimes[$0] }?.sourceColor.isLog == true
+        let log = clip.assetID.flatMap { model.media.runtimes[$0] }?.color(for: clip).isLog == true
         let camera = log ? SourceColor.Camera(clip.grade).onRec709 : nil
         let cube = GradeBaker.cube(for: clip.grade, log: log)
         let adjust = ClipEffects.adjustTable(hueSaturation: hs, levels: lv)
@@ -2223,6 +2223,7 @@ final class TimelineCanvas: NSView {
 
     private func drawFilmstrip(_ c: Clip, asset: MediaAsset, in r: CGRect, visible: CGRect, ctx: CGContext) {
         guard visible.width > 0, asset.height > 0 else { return }
+        let convertLog = c.grade?.convertLog != false
         let aspect = CGFloat(asset.width) / CGFloat(asset.height)
         let tileW = max(24, r.height * aspect)
         if c.isRamped {
@@ -2240,9 +2241,9 @@ final class TimelineCanvas: NSView {
                     let shown = c.playsBackwards ? asset.duration - s : s
                     return min(max(0, shown), max(0, asset.duration - 0.05))
                 }
-                if let img = model.media.thumbnail(asset: asset.id, time: at(k)) { return img }
+                if let img = model.media.thumbnail(asset: asset.id, time: at(k), convertLog: convertLog) { return img }
                 for d in [1.0, -1, 2, -2] {
-                    if let img = model.media.cachedThumbnail(asset: asset.id, time: at(k + d)) { return img }
+                    if let img = model.media.cachedThumbnail(asset: asset.id, time: at(k + d), convertLog: convertLog) { return img }
                 }
                 return nil
             }
@@ -2276,7 +2277,7 @@ final class TimelineCanvas: NSView {
             let tx = r.minX + CGFloat((ts - c.sourceStart) / c.speed) * pps
             let shown = c.playsBackwards ? asset.duration - ts : ts
             let sample = c.isFreeze ? c.sourceStart : min(max(0, shown), max(0, asset.duration - 0.05))
-            if let img = model.media.thumbnail(asset: asset.id, time: sample).map({ graded($0, c) }) {
+            if let img = model.media.thumbnail(asset: asset.id, time: sample, convertLog: convertLog).map({ graded($0, c) }) {
                 // Frames sit side by side with a 1pt dark gap, like a contact sheet.
                 drawImage(img, fill: CGRect(x: tx, y: r.minY, width: max(1, w - 1), height: r.height), ctx: ctx)
             }

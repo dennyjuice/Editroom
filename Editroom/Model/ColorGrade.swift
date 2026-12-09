@@ -2,6 +2,8 @@ import Foundation
 
 /// Per-clip colour correction: an optional look, five basic adjustments, and three tint wheels.
 struct ColorGrade: Codable, Hashable {
+    /// Convert Apple Log / Apple Log 2 to Rec.709 before the look; independent of the grade's eye.
+    var convertLog = true
     /// A built-in look's name, or the path of a .cube file. Nil for none.
     var look: String?
     var lookIntensity = 1.0
@@ -28,7 +30,7 @@ struct ColorGrade: Codable, Hashable {
     var off = false
 
     /// No look and every adjustment at zero. The look's strength doesn't count without a look (it isn't
-    /// shown then, and a look taken away can leave it behind).
+    /// shown then, and a look taken away can leave it behind). Bypassed Log conversion is kept as a colour setting.
     var isNeutral: Bool {
         var g = self
         if g.look == nil { g.lookIntensity = ColorGrade().lookIntensity }
@@ -48,6 +50,7 @@ extension ColorGrade {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) throws -> T { try c.decodeIfPresent(T.self, forKey: key) ?? fallback }
+        convertLog = try v(.convertLog, true)
         look = try c.decodeIfPresent(String.self, forKey: .look)
         lookIntensity = try v(.lookIntensity, 1.0)
         exposure = try v(.exposure, 0.0)
@@ -338,6 +341,8 @@ enum GradeBaker {
     /// are left out: they're applied in the clip's conversion (SourceColor.Camera).
     static func cube(for grade: ColorGrade?, log: Bool = false) -> Data? {
         guard var grade else { return nil }
+        // Input conversion is handled before this cube, not baked into the look or its cache key.
+        grade.convertLog = true
         if log { grade.exposure = 0; grade.temperature = 0 }
         guard !grade.isNeutral, !grade.off else { return nil }
         if let hit = cache[grade] { return hit }

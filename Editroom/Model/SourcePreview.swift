@@ -19,11 +19,13 @@ final class SourcePreviewState: ObservableObject {
     weak var engine: PlaybackEngine?
     /// A still is up in the viewer (drawn by the engine), to take down on clear.
     private var drawing = false
+    private var convertLog = true
 
     /// Hover-scrubbing a Media item: its made-ahead frames (sharp, in playback's colours) drawn straight
     /// into the viewer, the overlay just naming it; without them, frames decoded from the file one after
     /// another (never a small, differently coloured stand-in in between, which made the colours flicker).
     func hover(_ asset: MediaAsset, at time: Double, media: MediaStore) {
+        convertLog = true
         // Only with something on the timeline: an empty one has no player to draw into, so the frame
         // is drawn here instead.
         if let engine, engine.duration > 0, let still = media.scrubCache.image(asset.id, at: time), let rt = media.runtimes[asset.id] {
@@ -40,7 +42,8 @@ final class SourcePreviewState: ObservableObject {
 
     /// `quick` is a frame already at hand (made ahead, smaller) to show at once; the exact full-size
     /// frame replaces it when it's decoded, unless the mouse has moved on by then.
-    func show(_ asset: MediaAsset, at time: Double, media: MediaStore, quick: CGImage? = nil, note: String? = nil) {
+    func show(_ asset: MediaAsset, at time: Double, media: MediaStore, quick: CGImage? = nil, note: String? = nil, convertLog: Bool = true) {
+        self.convertLog = convertLog
         if current?.asset.id != asset.id {
             current = Current(asset: asset, time: time, image: quick, note: note)
         } else {
@@ -57,7 +60,7 @@ final class SourcePreviewState: ObservableObject {
             fetch(asset, media: media)
             return
         }
-        media.viewerFrame(asset: asset.id, time: time) { [weak self] img in
+        media.viewerFrame(asset: asset.id, time: time, convertLog: convertLog) { [weak self] img in
             guard let self, self.current?.asset.id == asset.id, self.current?.time == time else { return }
             self.current?.image = img
         }
@@ -70,7 +73,7 @@ final class SourcePreviewState: ObservableObject {
         guard !fetching, let time = wanted else { return }
         wanted = nil
         fetching = true
-        media.viewerFrame(asset: asset.id, time: time, cancelEarlier: false) { [weak self] img in
+        media.viewerFrame(asset: asset.id, time: time, cancelEarlier: false, convertLog: convertLog) { [weak self] img in
             guard let self else { return }
             self.fetching = false
             guard self.current?.asset.id == asset.id else { return }

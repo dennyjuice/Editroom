@@ -442,7 +442,7 @@ struct InspectorView: View {
         if !visual.isEmpty { fadeSection(audio.isEmpty ? "Fade" : "Video fade", visual) }
         if !audio.isEmpty { fadeSection(visual.isEmpty ? "Fade" : "Audio fade", audio) }
         // Only footage is graded: a title's or a solid's colour is set directly.
-        let graded = visual.filter { ($0.kind == .video || $0.kind == .image) && $0.grade != nil }
+        let graded = visual.filter { ($0.kind == .video || $0.kind == .image) && ($0.grade != nil || hasLogSource($0)) }
         if !graded.isEmpty { colorSection(graded) }
         // Added effects, then the button to add another: one clip (a video, photo or solid) at a time.
         if !visual.isEmpty, visual.allSatisfy(\.isTransformable) { effectSections(visual) }
@@ -782,7 +782,7 @@ struct InspectorView: View {
             } }
         }
         return AddEffectButton(
-            grade: shown("Color", add(footage, lacking: { $0.grade == nil }) { $0.grade = ColorGrade() }),
+            grade: shown("Color", add(footage, lacking: { $0.grade == nil && !hasLogSource($0) }) { $0.grade = ColorGrade() }),
             hueSaturation: shown("Hue/Saturation", add(footage, lacking: { $0.hueSaturation == nil }) { $0.hueSaturation = HueSaturation() }.map { f in { hueRange = .master; f() } }),
             levels: shown("Levels", add(footage, lacking: { $0.levels == nil }) { $0.levels = LevelsAdjust() }),
             mask: shown("Mask", add(targets, lacking: { $0.mask == nil }) { $0.mask = ClipMask() }),
@@ -1155,8 +1155,13 @@ struct InspectorView: View {
         }
     }
 
+    private func hasLogSource(_ clip: Clip) -> Bool {
+        clip.kind == .video && clip.assetID.flatMap { model.media.runtimes[$0] }?.sourceColor.isLog == true
+    }
+
     @ViewBuilder private func colorSection(_ clips: [Clip]) -> some View {
         let ids = Set(clips.map(\.id))
+        let logClips = clips.filter { hasLogSource($0) }
         let grade = clips[0].grade ?? ColorGrade()
         let live: (@escaping (inout ColorGrade) -> Void) -> Void = { body in
             model.live(autoCommit: false) { p in
@@ -1202,6 +1207,25 @@ struct InspectorView: View {
                                                     reset: grade.isNeutral ? nil : { once { $0 = ColorGrade() } }, resettable: true,
                                                     remove: { model.mutate { p in for i in p.clips.indices where ids.contains(p.clips[i].id) { p.clips[i].grade = nil } } }),
                          accessory: AnyView(CaptionEye(on: !off, action: toggleOff))) {
+            if !logClips.isEmpty {
+                Toggle("Convert Apple Log to Rec.709", isOn: Binding(get: {
+                    logClips.allSatisfy { $0.grade?.convertLog != false }
+                }, set: { on in
+                    let logIDs = Set(logClips.map(\.id))
+                    model.mutate { p in
+                        for i in p.clips.indices where logIDs.contains(p.clips[i].id) {
+                            var g = p.clips[i].grade ?? ColorGrade()
+                            g.convertLog = on
+                            p.clips[i].grade = g
+                        }
+                    }
+                }))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.text)
+                .help("Convert Apple Log or Apple Log 2 before applying the Look. Turn off for a LUT that expects the original Log image.")
+                .padding(.vertical, 4)
+            }
             HStack(alignment: .top, spacing: 0) {
                 ColorWheel(title: "Shadows", point: grade.shadows, level: grade.shadowsLevel,
                            onChange: { pt in live { $0.shadows = pt } }, onLevel: { v in live { $0.shadowsLevel = v } }, onEnd: { model.commitLive() })

@@ -17,6 +17,9 @@ final class MediaRuntime: @unchecked Sendable {
     var naturalSize = CGSize.zero
     /// How the picture is encoded: standard, HDR or Log.
     var sourceColor = SourceColor.standard
+    func color(for clip: Clip) -> SourceColor {
+        sourceColor.isLog && clip.grade?.convertLog == false ? .standard : sourceColor
+    }
     /// Transparent footage must keep its alpha and the video layers underneath it.
     var hasAlpha = false
     /// The file's sound played backwards, once it's been made.
@@ -36,6 +39,7 @@ final class MediaRuntime: @unchecked Sendable {
             : nil
     }
     var generator: FrameGrabber?
+    lazy var unconvertedGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 320, height: 120), convertLog: false)
     /// Frames for hover-scrubbing a library tile: closer to the asked-for time than the filmstrip's.
     lazy var scrubGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 400, height: 240),
                                                           tolerance: CMTime(value: 1, timescale: 10))
@@ -43,15 +47,16 @@ final class MediaRuntime: @unchecked Sendable {
     /// Full-size frames for showing a library item in the main viewer while hover-scrubbing it.
     lazy var viewerGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 1920, height: 1920),
                                                            tolerance: CMTime(value: 1, timescale: 30))
+    lazy var unconvertedViewerGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 1920, height: 1920), convertLog: false)
 
     init(asset: AVURLAsset) { self.asset = asset }
 
     /// A frame grabber for this file. HDR and Log frames are converted the same way as in playback,
     /// so library tiles, filmstrips and hover previews look like the timeline.
-    func makeGenerator(maximumSize: CGSize, tolerance: CMTime? = nil) -> FrameGrabber {
+    func makeGenerator(maximumSize: CGSize, tolerance: CMTime? = nil, convertLog: Bool = true) -> FrameGrabber {
         if !sourceColor.isStandard, let track = videoTrack {
             return ColorFrameGrabber(asset: asset, track: track, naturalSize: naturalSize, orientation: orientation,
-                                     color: sourceColor, maximumSize: maximumSize)
+                                     color: sourceColor.isLog && !convertLog ? .standard : sourceColor, maximumSize: maximumSize)
         }
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
@@ -79,6 +84,7 @@ struct Waveform {
 struct ThumbKey: Hashable {
     let asset: UUID
     let ms: Int
+    var convertLog = true
 }
 
 @MainActor
@@ -448,10 +454,11 @@ final class MediaStore: ObservableObject {
     // MARK: Timeline thumbnails
 
     /// Returns a cached filmstrip thumbnail, kicking off generation when missing.
-    func thumbnail(asset id: UUID, time: Double) -> CGImage? {
-        let key = ThumbKey(asset: id, ms: Int((time * 1000).rounded()))
+    func thumbnail(asset id: UUID, time: Double, convertLog: Bool = true) -> CGImage? {
+        let key = ThumbKey(asset: id, ms: Int((time * 1000).rounded()), convertLog: convertLog)
         if let img = thumbs[key] { return img }
-        guard !pendingThumbs.contains(key), let rt = runtimes[id], let gen = rt.generator else { return nil }
+        guard !pendingThumbs.contains(key), let rt = runtimes[id],
+              let gen = !convertLog && rt.sourceColor.isLog ? rt.unconvertedGenerator : rt.generator else { return nil }
         pendingThumbs.insert(key)
         gen.generateCGImageAsynchronously(for: CMTime(seconds: time, preferredTimescale: 600)) { [weak self] cg, _, _ in
             Task { @MainActor in
@@ -468,8 +475,8 @@ final class MediaStore: ObservableObject {
     }
 
     /// A timeline thumbnail only if it's already made (asks for nothing).
-    func cachedThumbnail(asset id: UUID, time: Double) -> CGImage? {
-        thumbs[ThumbKey(asset: id, ms: Int((time * 1000).rounded()))]
+    func cachedThumbnail(asset id: UUID, time: Double, convertLog: Bool = true) -> CGImage? {
+        thumbs[ThumbKey(asset: id, ms: Int((time * 1000).rounded()), convertLog: convertLog)]
     }
 
     private var scrubFrames: [ThumbKey: CGImage] = [:]
@@ -502,9 +509,9 @@ final class MediaStore: ObservableObject {
     }
 
     /// A full-size frame for the main viewer. Any earlier request still in flight is dropped.
-    func viewerFrame(asset id: UUID, time: Double, cancelEarlier: Bool = true, completion: @escaping (CGImage) -> Void) {
+    func viewerFrame(asset id: UUID, time: Double, cancelEarlier: Bool = true, convertLog: Bool = true, completion: @escaping (CGImage) -> Void) {
         guard let rt = runtimes[id], rt.videoTrack != nil else { return }
-        let gen = rt.viewerGenerator
+        let gen = !convertLog && rt.sourceColor.isLog ? rt.unconvertedViewerGenerator : rt.viewerGenerator
         if cancelEarlier { gen.cancelAllCGImageGeneration() }
         gen.generateCGImageAsynchronously(for: CMTime(seconds: time, preferredTimescale: 600)) { cg, _, _ in
             guard let cg else { return }
