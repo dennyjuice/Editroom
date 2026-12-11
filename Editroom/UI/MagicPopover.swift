@@ -25,9 +25,12 @@ struct MagicPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            AITabs(tabs: ai.shownTabs, selection: $ai.tab)
+            // Only one: nothing to switch between, so no tabs.
+            if ai.shownTabs.count > 1 {
+                AITabs(tabs: ai.shownTabs, selection: $ai.tab)
+                    .padding(.bottom, 12)
+            }
             content
-                .padding(.top, 12)
         }
         .padding(14)
         .frame(width: 380)
@@ -646,12 +649,14 @@ private struct PromptBox: View {
                 Text(placeholder)
                     .font(Self.font)
                     .foregroundStyle(Theme.textFaint)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .allowsHitTesting(false)
             }
             MentionField(text: $text, media: model.project.assets, clips: MagicMention.clipLabels(model.project),
                          markers: MagicMention.markerLabels(model.project), folders: MagicMention.folderLabels(model.project), onQuery: { query = $0 }, onKey: key, controller: controller)
+                // 9 plus the field's own 5: the text starts where the placeholder does, 14 in.
+                .padding(.horizontal, 9)
                 .padding(.vertical, 9)
         }
         .frame(height: height, alignment: .topLeading)
@@ -660,7 +665,7 @@ private struct PromptBox: View {
         .background(alignment: .topLeading) {
             Text(text.isEmpty ? placeholder : text + " ")
                 .font(Self.font)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .fixedSize(horizontal: false, vertical: true)
                 .hidden()
