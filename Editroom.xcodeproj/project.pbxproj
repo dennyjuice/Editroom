@@ -232,6 +232,8 @@
 				MARKETING_VERSION = 1.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.Editroom;
 				PRODUCT_MODULE_NAME = Editroom;
+				MTL_COMPILER_FLAGS = "$(inherited) -fcikernel";
+				MTLLINKER_FLAGS = "$(inherited) -cikernel";
 				PRODUCT_NAME = Editroom;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -264,6 +266,8 @@
 				MARKETING_VERSION = 1.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.Editroom;
 				PRODUCT_MODULE_NAME = Editroom;
+				MTL_COMPILER_FLAGS = "$(inherited) -fcikernel";
+				MTLLINKER_FLAGS = "$(inherited) -cikernel";
 				PRODUCT_NAME = Editroom;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

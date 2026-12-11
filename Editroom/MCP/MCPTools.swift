@@ -860,6 +860,13 @@ enum MCPTools {
             d["hue_saturation"] = ["on": hs.on, "ranges": ranges] as [String: Any]
         }
         if let lv = c.levels { d["levels"] = ["on": lv.on, "black": lv.black, "white": lv.white, "midtones": (lv.midPoint * 10).rounded() / 10] as [String: Any] }
+        if let a = c.analog {
+            if let v = a.tape { d["vhs_tape"] = ["on": v.on, "wear": v.wear, "tracking": v.tracking, "hold": v.hold] as [String: Any] }
+            if let v = a.colourLag { d["colour_lag"] = ["on": v.on, "pixels": v.pixels] as [String: Any] }
+            if let v = a.snow { d["snow"] = ["on": v.on, "amount": v.amount] as [String: Any] }
+            if let v = a.scanLines { d["scan_lines"] = ["on": v.on, "scale": v.scale, "depth": v.depth] as [String: Any] }
+            if let v = a.bloom { d["bloom"] = ["on": v.on, "amount": v.amount, "radius": v.radius] as [String: Any] }
+        }
         if let e = c.voiceIsolation { d["voice_isolation"] = ["on": e.on, "amount": e.amount] as [String: Any] }
         if let e = c.eq {
             d["equalizer"] = ["on": e.on, "preset": e.preset.map(\.key) ?? "custom", "bass": e.bass, "mid": e.mid, "treble": e.treble,
@@ -1024,11 +1031,16 @@ extension MCPTools {
             tool("delete_markers", "Delete markers", "Removes markers.", ["marker_ids": ["type": "array", "items": ["type": "string"]], "all": ["type": "boolean", "description": "Remove every marker."]]),
             tool("set_in_out", "Set in and out", "The in/out range: what Loop plays and what export can be limited to (range_only).",
                  ["in": num("Timeline seconds."), "out": num("Timeline seconds."), "clear": ["type": "boolean", "description": "Remove the range."]]),
-            tool("set_effects", "Hue/saturation, levels, mask, green screen and voice isolation",
+            tool("set_effects", "Video and sound effects",
                  "Effects on a video, photo or solid, and Voice Isolation and the equalizer on sound. voice_isolation (a sound clip, or a video's linked sound): as Final Cut's, keeps the voice and takes out everything else (noise, room, music); amount (0...100, default 100: all of it out); it's made in the background the first time. equalizer (a sound clip, or a video's linked sound): a preset (clearer_voice; background_music for music under talking; fuller; crisper; phone_call; flat), then bass, mid and treble in dB (-12...12) and low_cut (takes out hum, wind and traffic rumble) to adjust it. hue_saturation (video and photos): Photoshop's Hue/Saturation, for all colors (range master) or one range of them. levels (video and photos): black and white points, 0...255. mask: a rectangle on the clip's picture (before set_transform moves and scales it, so it goes with it), corners 100 for fully round (a circle when square), a shadow under it; a rounded mask with a shadow plus a smaller scale makes a picture-in-picture. green_screen: takes the green (or blue) screen out of the picture, showing what's on the tracks below. Give an object to add or change one (leave out what shouldn't change); {\"remove\": true} takes it off.",
                  ["clip_id": str("A video, photo or solid clip's id."),
                   "hue_saturation": ["type": "object", "description": "remove (true takes it off), on (boolean), range (master, reds, yellows, greens, cyans, blues or magentas; default master), hue (degrees, -180...180), saturation (-100...100), lightness (-100...100). Each range keeps its own values."],
                   "levels": ["type": "object", "description": "remove (true takes it off), on (boolean), black (0...254: this and darker becomes black), white (1...255: this and brighter becomes white), midtones (on the same 0...255 scale, between black and white: halfway leaves the midtones, nearer black brightens them, nearer white darkens them; it keeps them in proportion if black or white move after). Give black and white first when changing them too."],
+                  "vhs_tape": ["type": "object", "description": "Worn VHS tape on video, photos or solids. on (boolean), wear (0...1, default 0.9), tracking (0...1, default 0.35), hold (1...6, default 2: frames per fault pattern on a 30 fps clock). {remove:true} takes it off."],
+                  "colour_lag": ["type": "object", "description": "Analogue red/blue signal delay. on (boolean), pixels (0...16, default 6, in a 1600-wide signal). {remove:true} takes it off."],
+                  "snow": ["type": "object", "description": "Animated analogue noise. on (boolean), amount (0...1, default 0.3). {remove:true} takes it off."],
+                  "scan_lines": ["type": "object", "description": "Deep scan lines. on (boolean), scale (1...6, default 1: thicker and fewer lines), depth (0...3, default 1). {remove:true} takes it off."],
+                  "bloom": ["type": "object", "description": "Light spreading around bright areas. on (boolean), amount (0...3, default 1.1), radius (2...120, default 34, pixels at 1920-wide). {remove:true} takes it off."],
                   "mask": ["type": "object", "description": "remove (true takes it off), on (boolean), x and y (its centre, 0...1 from the top left of the frame), width and height (0...1 of the frame), corners (0...100, 100 fully round), feather (soft edge, points for a 1080-pixel-tall frame, 0...200), shadow (0...100, a soft shadow under it; 0 none)."],
                   "green_screen": ["type": "object", "description": "remove (true takes it off), on (boolean), screen (green or blue), threshold (0...100, how much goes; default 40), feather (0...100, how soft the edge; default 10)."],
                   "voice_isolation": ["type": "object", "description": "remove (true takes it off), on (boolean), amount (0...100: how much of everything but the voice is taken out; default 100)."],
@@ -1360,6 +1372,50 @@ extension MCPTools {
                 key = k
             }
             var hueSat = c.hueSaturation, levels = c.levels
+            var analog = c.analog ?? AnalogEffects()
+            for name in ["vhs_tape", "colour_lag", "snow", "scan_lines", "bloom"] where args[name] != nil {
+                guard removes(args[name]) || args[name] is [String: Any] else {
+                    throw MCPToolError("\(name) needs an object with its settings, or {\"remove\": true}.")
+                }
+                let o = args[name] as? [String: Any] ?? [:]
+                func number(_ key: String, _ current: Double, _ range: ClosedRange<Double>) throws -> Double {
+                    guard let raw = o[key] else { return current }
+                    guard let value = double(raw), value.isFinite else { throw MCPToolError("\(name).\(key) needs a finite number.") }
+                    return value.clamped(to: range)
+                }
+                let remove = removes(args[name])
+                switch name {
+                case "vhs_tape":
+                    var v = analog.tape ?? AnalogEffects.Tape()
+                    v.on = o["on"] as? Bool ?? v.on
+                    v.wear = try number("wear", v.wear, 0...1)
+                    v.tracking = try number("tracking", v.tracking, 0...1)
+                    v.hold = try number("hold", v.hold, 1...6).rounded()
+                    analog.tape = remove ? nil : v
+                case "colour_lag":
+                    var v = analog.colourLag ?? AnalogEffects.ColourLag()
+                    v.on = o["on"] as? Bool ?? v.on
+                    v.pixels = try number("pixels", v.pixels, 0...16)
+                    analog.colourLag = remove ? nil : v
+                case "snow":
+                    var v = analog.snow ?? AnalogEffects.Snow()
+                    v.on = o["on"] as? Bool ?? v.on
+                    v.amount = try number("amount", v.amount, 0...1)
+                    analog.snow = remove ? nil : v
+                case "scan_lines":
+                    var v = analog.scanLines ?? AnalogEffects.ScanLines()
+                    v.on = o["on"] as? Bool ?? v.on
+                    v.scale = try number("scale", v.scale, 1...6)
+                    v.depth = try number("depth", v.depth, 0...3)
+                    analog.scanLines = remove ? nil : v
+                default:
+                    var v = analog.bloom ?? AnalogEffects.Bloom()
+                    v.on = o["on"] as? Bool ?? v.on
+                    v.amount = try number("amount", v.amount, 0...3)
+                    v.radius = try number("radius", v.radius, 2...120)
+                    analog.bloom = remove ? nil : v
+                }
+            }
             let footage = c.kind == .video || c.kind == .image
             if removes(args["hue_saturation"]) { hueSat = nil } else if let o = args["hue_saturation"] as? [String: Any] {
                 guard footage else { throw MCPToolError("Hue/Saturation is for video and photos.") }
@@ -1384,6 +1440,7 @@ extension MCPTools {
                 levels = v
             }
             let (m, k, s, hs, lv) = (mask, key, shadow, hueSat, levels)
+            let analogue = analog.isEmpty ? nil : analog
             try await perform([.change(c.id, "Effects") { q in
                 guard let i = q.index(of: c.id) else { return }
                 q.clips[i].mask = m
@@ -1391,6 +1448,7 @@ extension MCPTools {
                 q.clips[i].dropShadow = s
                 q.clips[i].hueSaturation = hs
                 q.clips[i].levels = lv
+                q.clips[i].analog = analogue
             }] + enhanceEdits, model, who, draft)
             return json(clipsJSON([c.id], now()))
 

@@ -56,6 +56,8 @@ struct RenderLayer {
     let dropShadow: TextShadow?
     /// Hue/Saturation and Levels, as one colour table (nil: neither, or both off).
     let adjust: Data?
+    let analog: AnalogEffects?
+    let analogClock: SourceClock
     /// A video layer's place in its file, for scrubbing from made-ahead frames (nil: not from them).
     let scrub: ScrubSource?
     /// True when the fitted source fills the entire canvas with no transparent edges (enables opaque occlusion culling).
@@ -68,6 +70,9 @@ struct RenderLayer {
         self.scrub = scrub
         self.fillsCanvas = fillsCanvas
         self.hasAlpha = hasAlpha
+        analogClock = SourceClock(clip)
+        analog = (clip.kind == .video || clip.kind == .image || clip.kind == .solid)
+            ? clip.analog.flatMap { $0.isActive ? $0 : nil } : nil
         clipID = clip.id
         self.cube = cube
         self.color = color
@@ -362,6 +367,11 @@ class TimelineCompositor: NSObject, AVVideoCompositing {
                 // HDR: a solid's colour is SDR (sRGB), at standard white at most.
                 let c = instruction.hdr ? CIColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha, colorSpace: sRGB) ?? color : color
                 image = CIImage(color: c).cropped(to: frame)
+            }
+            if let analog = layer.analog {
+                if instruction.hdr { image = image.matchedFromWorkingSpace(to: hlg) ?? image }
+                image = AnalogRenderer.apply(image, analog, time: layer.analogClock.source(at: t))
+                if instruction.hdr { image = image.matchedToWorkingSpace(from: hlg) ?? image }
             }
             // Green screen, then the mask, on the clip's own picture (before Transform, so the mask goes with it).
             if let key = layer.greenScreen { image = ClipEffects.key(image, key) }

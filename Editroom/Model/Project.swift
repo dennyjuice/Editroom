@@ -204,6 +204,7 @@ struct Clip: Identifiable, Codable, Hashable {
     var dropShadow: TextShadow?
     var hueSaturation: HueSaturation?
     var levels: LevelsAdjust?
+    var analog: AnalogEffects?
     /// Voice Isolation, on a sound clip.
     var voiceIsolation: VoiceIsolation?
     /// An equalizer, on a sound clip.

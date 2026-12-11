@@ -28,6 +28,7 @@ Download the latest release from [GitHub Releases](https://github.com/robbietilt
 ### Color
 - Color grading: load your own LUTs or pick a look, then fine-tune exposure, contrast, white balance and saturation
 - Copy a grade from one clip and paste it onto others
+- Native analogue effects: VHS Tape, Colour Lag, Snow, Deep Scan Lines and Bloom, with the same rendering in the viewer and export
 
 ### Speed and transitions
 - Speed ramps: slow down part of a clip, then ease back to normal speed
@@ -88,3 +89,5 @@ They need, all kept outside this repository:
 MIT — see [LICENSE](LICENSE).
 
 Editroom includes [FFmpeg](https://ffmpeg.org) 9.1, licensed under the GNU LGPL 2.1 or later, which it runs as a separate program to open formats macOS can't. See [Vendor/ffmpeg](Vendor/ffmpeg/README.md) for its source and build options. Updates are handled by [Sparkle](https://sparkle-project.org) (MIT).
+
+The analogue effects adapt shaders from [VHS Productions](https://github.com/dmitrykurash/vhs-productions), © 2026 Dmitry Kurash (MIT), to Metal and Core Image. Its licence is included in the app's resources. The native effects treat the clip's picture; the original editor's 3D TV framing and browser effects are not included.

@@ -575,6 +575,7 @@ struct InspectorView: View {
     /// shows the first one's values, and a change goes to every picked clip that has it.
     @ViewBuilder private func effectSections(_ clips: [Clip]) -> some View {
         let done: (Bool) -> Void = { if !$0 { model.commitLive() } }
+        analogSections(clips)
         if let c = clips.first(where: { $0.hueSaturation != nil }), let hs = c.hueSaturation {
             let have = clips.filter { $0.hueSaturation != nil }
             let ids = Set(have.map(\.id))
@@ -739,6 +740,68 @@ struct InspectorView: View {
         }
     }
 
+    @ViewBuilder private func analogSections(_ clips: [Clip]) -> some View {
+        let done: (Bool) -> Void = { if !$0 { model.commitLive() } }
+        analogSection("VHS Tape", clips, \.tape, initial: AnalogEffects.Tape(), on: \.on) { v, ids in
+            ParamRow(icon: .symbol("film"), label: "Wear", value: v.wear, range: 0...1,
+                     format: { "\(Int(($0 * 100).rounded()))%" }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.tape?.wear = x } })
+            ParamRow(icon: .symbol("slider.horizontal.3"), label: "Tracking", value: v.tracking, range: 0...1,
+                     format: { "\(Int(($0 * 100).rounded()))%" }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.tape?.tracking = x } })
+            ParamRow(icon: .symbol("square.stack"), label: "Hold", value: v.hold, range: 1...6,
+                     format: { "\(Int($0.rounded())) frames" }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.tape?.hold = x.rounded() } })
+        }
+        analogSection("Colour Lag", clips, \.colourLag, initial: AnalogEffects.ColourLag(), on: \.on) { v, ids in
+            ParamRow(icon: .symbol("arrow.left.and.right"), label: "Lag", value: v.pixels, range: 0...16,
+                     format: { String(format: "%.1f px", $0) }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.colourLag?.pixels = x } })
+        }
+        analogSection("Snow", clips, \.snow, initial: AnalogEffects.Snow(), on: \.on) { v, ids in
+            ParamRow(icon: .symbol("aqi.medium"), label: "Amount", value: v.amount, range: 0...1,
+                     format: { "\(Int(($0 * 100).rounded()))%" }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.snow?.amount = x } })
+        }
+        analogSection("Deep Scan Lines", clips, \.scanLines, initial: AnalogEffects.ScanLines(), on: \.on) { v, ids in
+            ParamRow(icon: .symbol("line.3.horizontal"), label: "Scale", value: v.scale, range: 1...6,
+                     format: { String(format: "%.1f×", $0) }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.scanLines?.scale = x } })
+            ParamRow(icon: .symbol("slider.horizontal.3"), label: "Depth", value: v.depth, range: 0...3,
+                     format: { String(format: "%.2f", $0) }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.scanLines?.depth = x } })
+        }
+        analogSection("Bloom", clips, \.bloom, initial: AnalogEffects.Bloom(), on: \.on) { v, ids in
+            ParamRow(icon: .symbol("sun.max"), label: "Amount", value: v.amount, range: 0...3,
+                     format: { String(format: "%.2f", $0) }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.bloom?.amount = x } })
+            ParamRow(icon: .symbol("circle.dotted"), label: "Radius", value: v.radius, range: 2...120,
+                     format: { "\(Int($0.rounded())) px" }, onEditing: done,
+                     onChange: { x in liveEffect(ids) { $0.analog?.bloom?.radius = x.rounded() } })
+        }
+    }
+
+    @ViewBuilder private func analogSection<Value: Equatable, Rows: View>(
+        _ title: String, _ clips: [Clip], _ path: WritableKeyPath<AnalogEffects, Value?>,
+        initial: Value, on: WritableKeyPath<Value, Bool>, @ViewBuilder rows: (Value, Set<UUID>) -> Rows
+    ) -> some View {
+        if let c = clips.first(where: { $0.analog?[keyPath: path] != nil }), let value = c.analog?[keyPath: path] {
+            let have = clips.filter { $0.analog?[keyPath: path] != nil }
+            let ids = Set(have.map(\.id))
+            InspectorSection(title, menu: sectionMenu(title, source: have.count == 1 ? c : nil, targets: have, apply: { target, source in
+                if target.analog == nil { target.analog = AnalogEffects() }
+                target.analog?[keyPath: path] = source.analog?[keyPath: path]
+            }, resettable: true,
+               reset: value == initial ? nil : { effect(ids) { $0.analog?[keyPath: path] = initial } },
+               remove: { effect(ids) { $0.analog?[keyPath: path] = nil } }),
+                             accessory: AnyView(CaptionEye(on: value[keyPath: on]) {
+                                 effect(ids) { $0.analog?[keyPath: path]?[keyPath: on].toggle() }
+                             })) {
+                rows(value, ids).opacity(value[keyPath: on] ? 1 : 0.5)
+            }
+        }
+    }
+
     /// The + at the top right: the effects this clip hasn't got, and ones copied from another clip to paste onto it.
     /// The + at the top right, for one clip or several: each effect is added to the picked clips that haven't got it,
     /// and an effect copied from a clip is pasted onto them (added where there's none, its values replacing the
@@ -781,6 +844,19 @@ struct InspectorView: View {
                 reveal = title
             } }
         }
+        func analogue<Value>(_ title: String, _ path: WritableKeyPath<AnalogEffects, Value?>, _ value: Value) -> (String, () -> Void)? {
+            shown(title, add(targets, lacking: { $0.analog?[keyPath: path] == nil }) { clip in
+                if clip.analog == nil { clip.analog = AnalogEffects() }
+                clip.analog?[keyPath: path] = value
+            }).map { (title, $0) }
+        }
+        func pasteAnalogue<Value>(_ title: String, _ path: WritableKeyPath<AnalogEffects, Value?>) -> (String, () -> Void)? {
+            paste("Paste " + title, model.sectionCopies[title]?.analog?[keyPath: path], targets,
+                  lacking: { $0.analog?[keyPath: path] == nil }) { clip, value in
+                if clip.analog == nil { clip.analog = AnalogEffects() }
+                clip.analog?[keyPath: path] = value
+            }
+        }
         return AddEffectButton(
             grade: shown("Color", add(footage, lacking: { $0.grade == nil }) { $0.grade = ColorGrade() }),
             hueSaturation: shown("Hue/Saturation", add(footage, lacking: { $0.hueSaturation == nil }) { $0.hueSaturation = HueSaturation() }.map { f in { hueRange = .master; f() } }),
@@ -789,6 +865,11 @@ struct InspectorView: View {
             greenScreen: shown("Green Screen", add(footage, lacking: { $0.greenScreen == nil }) { $0.greenScreen = ChromaKey() }),
             voiceIsolation: shown("Voice Isolation", add(voices, lacking: { $0.voiceIsolation == nil }) { $0.voiceIsolation = VoiceIsolation() }),
             equalizer: shown("Equalizer", add(voices, lacking: { $0.eq == nil }) { $0.eq = Equalizer() }),
+            analog: [analogue("VHS Tape", \.tape, AnalogEffects.Tape()),
+                     analogue("Colour Lag", \.colourLag, AnalogEffects.ColourLag()),
+                     analogue("Snow", \.snow, AnalogEffects.Snow()),
+                     analogue("Deep Scan Lines", \.scanLines, AnalogEffects.ScanLines()),
+                     analogue("Bloom", \.bloom, AnalogEffects.Bloom())].compactMap { $0 },
             pastes: [paste("Paste Grade", copiedGrade, footage, lacking: { $0.grade == nil && $0.hueSaturation == nil && $0.levels == nil }) { c, v in
                          c.grade = v.color; c.hueSaturation = v.hueSaturation; c.levels = v.levels },
                      paste("Paste Hue/Saturation", model.sectionCopies["Hue/Saturation"]?.hueSaturation, footage,
@@ -799,7 +880,10 @@ struct InspectorView: View {
                            lacking: { $0.greenScreen == nil }) { c, v in c.greenScreen = v },
                      paste("Paste Voice Isolation", model.sectionCopies["Voice Isolation"]?.voiceIsolation, voices,
                            lacking: { $0.voiceIsolation == nil }) { c, v in c.voiceIsolation = v },
-                     paste("Paste Equalizer", model.sectionCopies["Equalizer"]?.eq, voices, lacking: { $0.eq == nil }) { c, v in c.eq = v }].compactMap { $0 })
+                     paste("Paste Equalizer", model.sectionCopies["Equalizer"]?.eq, voices, lacking: { $0.eq == nil }) { c, v in c.eq = v },
+                     pasteAnalogue("VHS Tape", \.tape), pasteAnalogue("Colour Lag", \.colourLag),
+                     pasteAnalogue("Snow", \.snow), pasteAnalogue("Deep Scan Lines", \.scanLines),
+                     pasteAnalogue("Bloom", \.bloom)].compactMap { $0 })
     }
 
     /// The ramp button: on, a starter ramp (100%, easing into the speed in the middle of the clip,
@@ -2185,16 +2269,22 @@ private struct AddEffectButton: View {
     /// For sound: grading, masking and sound each in a group of their own.
     var voiceIsolation: (() -> Void)? = nil
     var equalizer: (() -> Void)? = nil
+    var analog: [(String, () -> Void)] = []
     /// Effects copied from another clip, to paste onto this one.
     var pastes: [(String, () -> Void)] = []
     @State private var hovering = false
 
     var body: some View {
-        if grade != nil || hueSaturation != nil || levels != nil || mask != nil || greenScreen != nil || voiceIsolation != nil || equalizer != nil || !pastes.isEmpty {
+        if grade != nil || hueSaturation != nil || levels != nil || mask != nil || greenScreen != nil || voiceIsolation != nil || equalizer != nil || !analog.isEmpty || !pastes.isEmpty {
             Menu {
                 if let grade { Button("Color", action: grade) }
                 if let hueSaturation { Button("Hue/Saturation", action: hueSaturation) }
                 if let levels { Button("Levels", action: levels) }
+                if !analog.isEmpty {
+                    Menu("Analog") {
+                        ForEach(analog.indices, id: \.self) { i in Button(analog[i].0, action: analog[i].1) }
+                    }
+                }
                 // Colour above, the rest below.
                 if (grade != nil || hueSaturation != nil || levels != nil) && (mask != nil || greenScreen != nil) { Divider() }
                 if let mask { Button("Mask", action: mask) }

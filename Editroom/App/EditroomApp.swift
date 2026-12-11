@@ -209,6 +209,7 @@ struct EditroomApp: App {
         MCPBridge.runIfRequested()
         Self.carryOverFromCutAndPlay()
         SelfTest.runIfRequested()
+        AnalogSelfTest.runIfRequested()
         FormatCheck.runIfRequested()
     }
 
