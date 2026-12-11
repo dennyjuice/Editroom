@@ -35,7 +35,7 @@ struct MagicPopover: View {
             content
             // A step to set an AI up has no prompt below it: the chip is still there, to pick another.
             if !showsPrompt {
-                HStack { AIChip(ai: ai); Spacer() }.padding(.top, 12)
+                HStack { AIChip(ai: ai, addModel: addModel); Spacer() }.padding(.top, 12)
             }
         }
         .padding(14)
@@ -155,7 +155,7 @@ struct MagicPopover: View {
                 HStack(alignment: .center, spacing: 5) {
                     // Where the AI tabs pick a model: Local always uses Apple's, so plain text, not a chip.
                     VStack(alignment: .leading, spacing: 5) {
-                        AIChip(ai: ai)
+                        AIChip(ai: ai, addModel: addModel)
                         PlanNote(text: "Apple Intelligence, on this Mac")
                     }
                     Spacer()
@@ -183,6 +183,12 @@ struct MagicPopover: View {
         } else {
             connections.connect(app)
         }
+    }
+
+    /// Settings › Magic, to connect an AI.
+    private func addModel() {
+        close()
+        model.showAgents = true
     }
 
     private func goLocal() {
@@ -922,6 +928,8 @@ private struct ChipLabel: View {
 /// An AppKit menu, made by hand like Ideas and History.
 private struct AIChip: View {
     @ObservedObject var ai: MagicAgent
+    /// With only Local to pick, the menu offers this: Settings › Magic, to add an AI.
+    var addModel: (() -> Void)? = nil
     @State private var anchor = MenuAnchor()
 
     var body: some View {
@@ -978,6 +986,10 @@ private struct AIChip: View {
             }
             row.state = ai.tab == tab ? .on : .off
             menu.addItem(row)
+        }
+        if ai.shownTabs == [.local], let addModel {
+            menu.addItem(.separator())
+            menu.addItem(ActionItem("Add Model…", addModel))
         }
         anchor.popUp(menu)
     }
