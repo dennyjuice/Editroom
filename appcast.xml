@@ -3,16 +3,14 @@
   <channel>
     <title>Editroom</title>
     <item>
-      <title>Version 1.3.4</title>
-      <pubDate>Wed, 09 Dec 2026 22:08:01 +0000</pubDate>
-      <sparkle:version>35</sparkle:version>
-      <sparkle:shortVersionString>1.3.4</sparkle:shortVersionString>
+      <title>Version 1.3.5</title>
+      <pubDate>Fri, 11 Dec 2026 04:48:11 +0000</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>1.3.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Editroom/releases/tag/v1.3.4</link>
-      <changes><![CDATA[Magic: Gemini joins Claude and ChatGPT through Antigravity, and you can choose which AIs appear in the Magic button.
-Color: LUTs made for Apple Log now get the original Log image.
-Fixes: Removed trackpad haptics on the timeline.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Editroom/releases/download/v1.3.4/Editroom.dmg" sparkle:edSignature="XD9SDGYab5heWFovXLx3ldowTBJYDU97tE3QyCZbQDi2gMg4L97kwDNirK2X9x3P6pG0+KhfEShzsKv16TKqBA==" length="14107677" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Editroom/releases/tag/v1.3.5</link>
+      <changes><![CDATA[Magic: A simpler panel, with one menu to pick the AI and model.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Editroom/releases/download/v1.3.5/Editroom.dmg" sparkle:edSignature="R8AmJw6Li1eJSUvYt6CEj2k79D/AsodrHuABXmBrFFDi8oXSu+EHkGu6HmlcUwceQCrliJ+VmnLGxpt1Hcz7Bg==" length="14099411" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
