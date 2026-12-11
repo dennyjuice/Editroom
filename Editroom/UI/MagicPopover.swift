@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The Magic button's popover. A switch (like the timeline's select and cut tools) picks Claude,
-/// ChatGPT or Local. An AI that's ready shows the prompt; one that isn't walks through connecting it
-/// right here. Disconnecting lives in AI Agents.
+/// The Magic button's popover. The chip under the prompt picks Claude, ChatGPT, Gemini or Local and the model.
+/// An AI that's ready shows the prompt; one that isn't walks through connecting it right here, and once it's
+/// connected the prompt shows. Disconnecting lives in Settings › Magic.
 struct MagicPopover: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var ai: MagicAgent
@@ -16,27 +16,19 @@ struct MagicPopover: View {
         get { ai.prompt }
         nonmutating set { ai.prompt = newValue }
     }
-    /// Just connected from here: a moment to say so before the prompt.
-    @State private var justConnected: MagicAgent.Kind?
-    /// Connecting started from here (so finishing it shows "connected").
-    @State private var connecting: MagicAgent.Kind?
 
     private var hasEdit: Bool { model.project.clips.contains { $0.kind != .audio } }
 
     /// The prompt (and its own chip) shows: Local, or an AI that's set up.
     private var showsPrompt: Bool {
         guard let kind = ai.tab.kind else { return true }
-        return justConnected != kind && ai.installed(kind) && !(kind == .claude && connections.states[.claude] == .waiting)
+        return ai.installed(kind) && !(kind == .claude && connections.states[.claude] == .waiting)
             && ai.connected(kind) && ai.runnable(kind)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             content
-            // A step to set an AI up has no prompt below it: the chip is still there, to pick another.
-            if !showsPrompt {
-                HStack { AIChip(ai: ai, addModel: addModel); Spacer() }.padding(.top, 12)
-            }
         }
         .padding(14)
         .frame(width: 380)
@@ -45,62 +37,43 @@ struct MagicPopover: View {
             connections.refresh()
             if !ai.shownTabs.contains(ai.tab), let first = ai.shownTabs.first { ai.tab = first }
         }
-        .onChange(of: ai.available) { _, now in
-            if let k = connecting, now.contains(k) {
-                justConnected = k
-                connecting = nil
-            }
-        }
     }
 
     // MARK: What the tab shows
 
     @ViewBuilder private var content: some View {
         if let kind = ai.tab.kind {
-            if justConnected == kind {
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "\(kind.name) is connected",
-                         text: kind == .chatgpt ? "Tell it what to make. To edit from the ChatGPT app as well, quit and reopen it once."
-                             : kind == .gemini ? "Tell it what to make. To edit from Antigravity as well, quit and reopen it once."
-                             : "Tell it what to make. You can disconnect any time in AI Agents.") {
-                    PillButton(title: "Continue", prominent: true) { justConnected = nil }
-                }
-            } else if !ai.installed(kind) {
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "Get the \(kind.app.title) app",
+            if !ai.installed(kind) {
+                Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Get the \(kind.app.title) app",
                          text: kind == .claude ? "Claude edits for you through the Claude app on this Mac. Install it, then come back to connect."
                              : kind == .gemini ? "Gemini edits for you through Google's Antigravity app on this Mac. Install it, then come back to connect."
-                             : "ChatGPT edits for you through Codex in the ChatGPT app on this Mac. Install it, then come back to connect.") {
+                             : "ChatGPT edits for you through the ChatGPT app on this Mac. Install it, then come back to connect.") {
                     PillButton(title: "Download \(kind.app.title)", prominent: true) {
                         if let url = (kind == .claude ? AgentApp.claude : kind.app).download { NSWorkspace.shared.open(url) }
                     }
                 }
             } else if kind == .claude, connections.states[.claude] == .waiting {
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "Finish in the Claude app",
+                Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Finish in the Claude app",
                          text: "Claude is asking whether to add Editroom. Click Install there and this updates by itself.") {
                     HStack(spacing: 8) {
-                        PillButton(title: "Cancel", prominent: false) {
-                            connecting = nil
-                            connections.cancelWaiting()
-                        }
+                        PillButton(title: "Cancel", prominent: false) { connections.cancelWaiting() }
                         PillButton(title: "Open Claude again", prominent: false) { connections.reopenClaude() }
                     }
                 }
             } else if !ai.connected(kind) {
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "Connect \(kind.name)",
+                Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Connect \(kind.name)",
                          text: kind == .claude ? "Let Claude edit for you, with your Claude plan. Nothing is shared until you ask it to make an edit."
                              : kind == .gemini ? "Let Gemini edit for you, with your Google plan. It works through Antigravity on this Mac."
-                             : "Let ChatGPT edit for you, with your ChatGPT plan. It works through Codex in the ChatGPT app.") {
-                    VStack(spacing: 7) {
-                        PillButton(title: "Connect \(kind.name)", prominent: true) { connect(kind) }
-                        Text("No API key needed").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
-                    }
+                             : "Let ChatGPT edit for you, with your ChatGPT plan. Nothing is shared until you ask it to make an edit.") {
+                    PillButton(title: "Connect", prominent: true) { connect(kind) }
                 }
                 if case .failed(let why) = connections.states[app(for: kind)] {
                     Text(why).font(.system(size: 11)).foregroundStyle(Color(hex: 0xE5735C)).frame(maxWidth: .infinity).padding(.top, 6)
                 }
             } else if !ai.runnable(kind), kind == .gemini {
                 // Connected, but Magic runs Antigravity's CLI, which is a separate install from Google.
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "Get the Antigravity CLI",
-                         text: "Magic runs Gemini with Antigravity's command-line agent, which uses your Antigravity sign-in. Install it once from Google, then come back.") {
+                Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Get the Antigravity CLI",
+                         text: "Magic runs Gemini with Antigravity's command-line agent and your Antigravity sign-in. Install it once, then come back.") {
                     PillButton(title: "Get the Antigravity CLI", prominent: true) {
                         if let url = URL(string: "https://antigravity.google/product/antigravity-cli") { NSWorkspace.shared.open(url) }
                     }
@@ -108,7 +81,7 @@ struct MagicPopover: View {
             } else if !ai.runnable(kind) {
                 // Connected for use from the Claude app, but Magic runs Claude Code, which the Claude
                 // app installs the first time its Code tab is opened.
-                Centered(logo: AppLogo(kind: kind, size: 36), title: "Open Claude Code once",
+                Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Open Claude Code once",
                          text: "Magic uses Claude Code, which comes with the Claude app. Open the Claude app's Code tab once, then come back.") {
                     PillButton(title: "Open Claude", prominent: true) {
                         if let url = AgentConnect.appURL(AgentConnect.claudeBundleID) {
@@ -171,15 +144,13 @@ struct MagicPopover: View {
     // The Claude app's extension (Claude Code when there's no Claude app), ChatGPT's Codex, or Antigravity.
     private func app(for kind: MagicAgent.Kind) -> AgentApp { kind.app }
 
+    /// Connected, it goes straight to the prompt.
     private func connect(_ kind: MagicAgent.Kind) {
-        connecting = kind
         // Connecting an AI here means letting AI apps in.
         if !server.enabled { server.enabled = true }
         let app = app(for: kind)
         if connections.states[app] == .connected {
             connections.refresh()
-            justConnected = kind
-            connecting = nil
         } else {
             connections.connect(app)
         }
@@ -246,32 +217,49 @@ struct AppLogo: View {
     }
 }
 
-/// A centred step: logo, title, a line or two, and its buttons.
+/// A step to set an AI up, the prompt's height so the popover doesn't change size: logo, title and a line or two
+/// in the middle, then the AI chip and the step's buttons where the prompt's are.
 private struct Centered<Buttons: View>: View {
     let logo: AppLogo
+    let chip: AnyView
+    /// Under the chip, as under the prompt's.
+    let note: String
     let title: String
     let text: String
     @ViewBuilder let buttons: () -> Buttons
 
+    /// The prompt's own height: its heading, box and bottom row.
+    static var height: CGFloat { 151 }
+
     var body: some View {
         VStack(spacing: 0) {
-            logo.padding(.bottom, 9)
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .padding(.bottom, 4)
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.textDim)
-                .multilineTextAlignment(.center)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 12)
-            buttons()
+            VStack(spacing: 0) {
+                logo.padding(.bottom, 7)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .padding(.bottom, 3)
+                Text(text)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The prompt's bottom row, to the point: the chip with its line under it, and the button where Make it is.
+            HStack(alignment: .center, spacing: 5) {
+                VStack(alignment: .leading, spacing: 5) {
+                    chip
+                    PlanNote(text: note)
+                }
+                Spacer()
+                buttons()
+            }
+            .padding(.top, 11)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: Self.height)
     }
 }
 
