@@ -23,14 +23,20 @@ struct MagicPopover: View {
 
     private var hasEdit: Bool { model.project.clips.contains { $0.kind != .audio } }
 
+    /// The prompt (and its own chip) shows: Local, or an AI that's set up.
+    private var showsPrompt: Bool {
+        guard let kind = ai.tab.kind else { return true }
+        return justConnected != kind && ai.installed(kind) && !(kind == .claude && connections.states[.claude] == .waiting)
+            && ai.connected(kind) && ai.runnable(kind)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Only one: nothing to switch between, so no tabs.
-            if ai.shownTabs.count > 1 {
-                AITabs(tabs: ai.shownTabs, selection: $ai.tab)
-                    .padding(.bottom, 12)
-            }
             content
+            // A step to set an AI up has no prompt below it: the chip is still there, to pick another.
+            if !showsPrompt {
+                HStack { AIChip(ai: ai); Spacer() }.padding(.top, 12)
+            }
         }
         .padding(14)
         .frame(width: 380)
@@ -111,8 +117,7 @@ struct MagicPopover: View {
                     }
                 }
             } else {
-                PromptForm(model: model, ai: ai, kind: kind, request: $ai.prompt, hasEdit: hasEdit,
-                           manage: { close(); model.showAgents = true }) { go(kind) }
+                PromptForm(model: model, ai: ai, kind: kind, request: $ai.prompt, hasEdit: hasEdit) { go(kind) }
             }
         } else {
             // Laid out like the AI tabs, with ideas Local can do.
@@ -149,16 +154,9 @@ struct MagicPopover: View {
                 }
                 HStack(alignment: .center, spacing: 5) {
                     // Where the AI tabs pick a model: Local always uses Apple's, so plain text, not a chip.
-                    if LocalBrain.available {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "apple.logo").font(.system(size: 10, weight: .semibold))
-                                Text("Apple Intelligence").font(.system(size: 11, weight: .medium))
-                            }
-                            .foregroundStyle(Theme.textDim)
-                            .padding(.leading, 2)
-                            PlanNote(text: "On this Mac")
-                        }
+                    VStack(alignment: .leading, spacing: 5) {
+                        AIChip(ai: ai)
+                        PlanNote(text: "Apple Intelligence, on this Mac")
                     }
                     Spacer()
                     PillButton(title: "Make it", prominent: true, action: goLocal)
@@ -205,63 +203,27 @@ struct MagicPopover: View {
 
 // MARK: Pieces
 
-/// The AIs and Local chosen in Settings, in the style of the timeline's select and cut switch.
-private struct AITabs: View {
-    let tabs: [MagicAgent.Tab]
-    @Binding var selection: MagicAgent.Tab
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(tabs) { tab in
-                AITab(tab: tab, on: selection == tab) { selection = tab }
-            }
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.bg))
-    }
-}
-
-private struct AITab: View {
-    let tab: MagicAgent.Tab
-    let on: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let kind = tab.kind {
-                    AppLogo(kind: kind, size: 15).opacity(on ? 1 : 0.8)
-                } else {
-                    // Local runs on Apple Intelligence: Apple's mark, as the other tabs show their maker's.
-                    Image(systemName: "apple.logo").font(.system(size: 12.5, weight: .semibold))
-                        .frame(width: 15, height: 15)
-                        .offset(y: -1.5)
-                }
-                Text(tab.name).font(.system(size: 11.5, weight: .semibold))
-            }
-            .foregroundStyle(on || hovering ? Theme.text : Theme.textDim)
-            .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? Theme.raised : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.ink.opacity(on ? 0.1 : 0)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
-    }
-}
-
 /// An AI's own app icon, from the app on this Mac.
 struct AppLogo: View {
     let kind: MagicAgent.Kind
     let size: CGFloat
 
-    private var icon: NSImage? {
+    private var icon: NSImage? { Self.icon(kind) }
+
+    static func icon(_ kind: MagicAgent.Kind) -> NSImage? {
         let ids = kind == .claude ? [AgentConnect.claudeBundleID] : kind == .gemini ? [AgentConnect.antigravityBundleID] : AgentConnect.chatgptBundleIDs
         guard let url = ids.lazy.compactMap(AgentConnect.appURL).first else { return nil }
         return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    /// The icon at menu size.
+    static func menuIcon(_ kind: MagicAgent.Kind) -> NSImage? {
+        guard let big = icon(kind) else { return nil }
+        let small = NSImage(size: NSSize(width: 16, height: 16))
+        small.lockFocus()
+        big.draw(in: NSRect(x: 0, y: 0, width: 16, height: 16))
+        small.unlockFocus()
+        return small
     }
 
     var body: some View {
@@ -314,7 +276,6 @@ private struct PromptForm: View {
     let kind: MagicAgent.Kind
     @Binding var request: String
     let hasEdit: Bool
-    let manage: () -> Void
     let go: () -> Void
 
     private static let make: [Idea] = [
@@ -375,7 +336,7 @@ private struct PromptForm: View {
                 // The model, and whose plan it uses, under it.
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 5) {
-                        ModelChip(ai: ai, kind: kind, manage: manage)
+                        AIChip(ai: ai)
                         EffortChip(ai: ai, kind: kind)
                     }
                     PlanNote(text: "Uses your \(kind.name) plan")
@@ -956,35 +917,90 @@ private struct ChipLabel: View {
     }
 }
 
-private struct ModelChip: View {
+/// The AI and its model, in one menu: a row for each AI shown in Magic (Settings › Magic) with its logo, its models
+/// in a submenu (or, not set up yet, picking it shows how), and Local. Picking one switches the popover to it.
+/// An AppKit menu, made by hand like Ideas and History.
+private struct AIChip: View {
     @ObservedObject var ai: MagicAgent
-    let kind: MagicAgent.Kind
-    let manage: () -> Void
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
-        let options = ai.models(for: kind)
-        Menu {
-            Picker("Model", selection: Binding(
-                get: { ai.model(for: kind) },
-                set: { id in
-                    // Keep the effort if the new model has it.
-                    let e = ai.effort(for: kind)
-                    let option = options.first { $0.id == id }
-                    ai.setModel(id, effort: option?.efforts.contains(e) == true ? e : option?.defaultEffort ?? e, for: kind)
-                })) {
-                ForEach(options) { m in
-                    Text(m.name).badge(m.blurb.isEmpty ? nil : Text(m.blurb)).tag(m.id)
+        Button(action: open) {
+            HStack(spacing: 5) {
+                if let kind = ai.tab.kind {
+                    AppLogo(kind: kind, size: 13)
+                } else {
+                    Image(systemName: "apple.logo").font(.system(size: 10.5, weight: .semibold))
                 }
+                Text(title).font(.system(size: 11, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.7)
             }
-            .pickerStyle(.inline)
-        } label: {
-            ChipLabel(title: ai.modelName(for: kind))
+            .foregroundStyle(Theme.chip)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Capsule().fill(Theme.ink.opacity(0.07)))
+            .contentShape(Capsule())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
-        .help("Which \(kind.name) model makes the edit")
+        .background(AnchorView(anchor: anchor))
+        .help("Which AI and model makes the edit")
+    }
+
+    private func open() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for tab in ai.shownTabs {
+            let row: NSMenuItem
+            if let kind = tab.kind {
+                if ai.available.contains(kind) {
+                    row = NSMenuItem(title: kind.name, action: nil, keyEquivalent: "")
+                    let models = NSMenu()
+                    models.autoenablesItems = false
+                    for m in ai.models(for: kind) {
+                        models.addItem(ActionItem(m.name, checked: ai.tab == tab && ai.model(for: kind) == m.id) {
+                            // Keep the effort if the new model has it.
+                            let e = ai.effort(for: kind)
+                            ai.setModel(m.id, effort: m.efforts.contains(e) ? e : m.defaultEffort, for: kind)
+                            ai.tab = tab
+                        })
+                    }
+                    row.submenu = models
+                } else {
+                    row = ActionItem(kind.name) { ai.tab = tab }
+                }
+                row.attributedTitle = Self.titled(kind.name, AppLogo.menuIcon(kind))
+            } else {
+                row = ActionItem("Local") { ai.tab = .local }
+                let apple = NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold).applying(.init(paletteColors: [.labelColor])))
+                row.attributedTitle = Self.titled("Local", apple)
+            }
+            row.state = ai.tab == tab ? .on : .off
+            menu.addItem(row)
+        }
+        anchor.popUp(menu)
+    }
+
+    /// A row's name with its logo in front, in the title itself: this menu doesn't draw items' own images.
+    private static func titled(_ name: String, _ icon: NSImage?) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0)
+        let out = NSMutableAttributedString()
+        if let icon {
+            let a = NSTextAttachment()
+            a.image = icon
+            a.bounds = CGRect(x: 0, y: (font.capHeight - 16) / 2, width: 16, height: 16)
+            out.append(NSAttributedString(attachment: a))
+            out.append(NSAttributedString(string: "  "))
+        }
+        out.append(NSAttributedString(string: name))
+        out.addAttribute(.font, value: font, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    private var title: String {
+        guard let kind = ai.tab.kind else { return "Local" }
+        return ai.available.contains(kind) ? ai.modelName(for: kind) : kind.name
     }
 }
 
@@ -999,11 +1015,12 @@ private struct EffortChip: View {
                 get: { ai.effort(for: kind) },
                 set: { ai.setModel(ai.model(for: kind), effort: $0, for: kind) })) {
                 ForEach(efforts, id: \.self) { e in
-                    let blurb = MagicAgent.effortBlurb(e)
-                    Text(MagicAgent.effortName(e)).badge(blurb.isEmpty ? nil : Text(blurb)).tag(e)
+                    Text(MagicAgent.effortName(e)).tag(e)
                 }
             }
             .pickerStyle(.inline)
+            // No "Effort" heading: the chip says what it is.
+            .labelsHidden()
         } label: {
             ChipLabel(symbol: "gauge.with.dots.needle.33percent", title: MagicAgent.effortName(ai.effort(for: kind)))
         }
