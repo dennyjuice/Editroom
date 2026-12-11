@@ -955,7 +955,26 @@ private struct AIChip: View {
         .help("Which AI and model makes the edit")
     }
 
+    /// An AI's models, the one in use ticked.
+    private func modelsMenu(_ tab: MagicAgent.Tab, _ kind: MagicAgent.Kind) -> NSMenu {
+        let models = NSMenu()
+        models.autoenablesItems = false
+        for m in ai.models(for: kind) {
+            models.addItem(ActionItem(m.name, checked: ai.tab == tab && ai.model(for: kind) == m.id) {
+                // Keep the effort if the new model has it.
+                let e = ai.effort(for: kind)
+                ai.setModel(m.id, effort: m.efforts.contains(e) ? e : m.defaultEffort, for: kind)
+                ai.tab = tab
+            })
+        }
+        return models
+    }
+
     private func open() {
+        // Just one AI, set up: its models at once, with no AI to pick first.
+        if ai.shownTabs.count == 1, let tab = ai.shownTabs.first, let kind = tab.kind, ai.available.contains(kind) {
+            return anchor.popUp(modelsMenu(tab, kind))
+        }
         let menu = NSMenu()
         menu.autoenablesItems = false
         for tab in ai.shownTabs {
@@ -963,17 +982,7 @@ private struct AIChip: View {
             if let kind = tab.kind {
                 if ai.available.contains(kind) {
                     row = NSMenuItem(title: kind.name, action: nil, keyEquivalent: "")
-                    let models = NSMenu()
-                    models.autoenablesItems = false
-                    for m in ai.models(for: kind) {
-                        models.addItem(ActionItem(m.name, checked: ai.tab == tab && ai.model(for: kind) == m.id) {
-                            // Keep the effort if the new model has it.
-                            let e = ai.effort(for: kind)
-                            ai.setModel(m.id, effort: m.efforts.contains(e) ? e : m.defaultEffort, for: kind)
-                            ai.tab = tab
-                        })
-                    }
-                    row.submenu = models
+                    row.submenu = modelsMenu(tab, kind)
                 } else {
                     row = ActionItem(kind.name) { ai.tab = tab }
                 }
